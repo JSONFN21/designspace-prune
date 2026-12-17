@@ -1,0 +1,12 @@
+{
+  "python.defaultInterpreterPath": "/Users/ngwaamaj/miniforge3/envs/vienna/bin/python",
+  "python.analysis.typeCheckingMode": "basic",
+  "python.analysis.autoImportCompletions": true,
+  "python.analysis.extraPaths": ["."],
+  "python.testing.unittestEnabled": true,
+  "python.testing.unittestArgs": ["-v", "-s", "tests", "-p", "test_*.py"],
+  "files.associations": {
+    "*.h": "c",
+    "*.c": "c"
+  }
+}
