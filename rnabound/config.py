@@ -1,0 +1,36 @@
+#configuration file
+from dataclasses import dataclass
+import math
+from rnabound import model as m
+
+
+
+
+
+@dataclass(frozen=True)
+class Config:
+    #sets a soft budge for total solve time. 0 is unlimited
+    max_time_seconds: float = 1800.0
+    max_work: int = 0    
+    workers: int = 16
+    step_seconds: float = 15.0
+    patience: int = 3
+    table_log10_size: float = 10.0
+    max_rows: int = 2_000_000
+    probe_count: int = 4
+    random_seed: int = 0
+
+    def __post_init__(self):
+        m.require(min(self.workers, self.patience, self.max_rows, self.probe_count) >= 1 and self.max_work >= 0,
+                  'workers, patience, max_rows, probe_count must be >= 1; max_work >= 0')
+        m.require(math.isfinite(self.max_time_seconds) and self.max_time_seconds >= 0, 'max_time_seconds must be finite and >= 0')
+        m.require(math.isfinite(self.step_seconds) and self.step_seconds > 0 and math.isfinite(self.table_log10_size) and self.table_log10_size > 0,
+                  'step_seconds and table_log10_size must be finite and > 0')     
+
+
+
+
+
+
+
+
