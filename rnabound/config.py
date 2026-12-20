@@ -1,10 +1,8 @@
 #configuration file
 from dataclasses import dataclass
 import math
-from rnabound import model 
 
-
-
+from rnabound import model
 
 
 @dataclass(frozen=True)

@@ -8,9 +8,11 @@ import json
 import math
 from pathlib import Path
 import threading
+
 import numpy as np
 import RNA
-from .orchestrator import Budget, WorkLimit, as_budget, charge_work, remaining_seconds, time_limit
+
+from rnabound.orchestrator import Budget, WorkLimit, as_budget, charge_work, remaining_seconds, time_limit
 
 RNA.params_load_RNA_Turner2004()
 RT = Decimal('0.6163207755')
