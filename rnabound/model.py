@@ -1,17 +1,16 @@
 # define a rule book file, that decides energy model, vocab, clock and rounding rules
 # analogy of a police
 
-from contextlib import contextmanager
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
-import enum
 from fractions import Fraction
 from functools import lru_cache
 import json
 import math
 from pathlib import Path
-import time
+import threading
 import numpy as np
 import RNA
+from .orchestrator import Budget, WorkLimit, as_budget, charge_work, remaining_seconds, time_limit
 
 RNA.params_load_RNA_Turner2004()
 RT = Decimal('0.6163207755')
@@ -27,10 +26,6 @@ EXACT_TOLERANCE = Fraction(1, 10**9)
 WEIGHT_TABLE_MIN_ENERGY, WEIGHT_TABLE_MAX_ENERGY = -20000, 5000
 PAIR_TYPE_MATRIX = [[MODEL_DETAILS.pair[base_a][base_b] for base_b in range(5)] for base_a in range(5)]
 REVERSE_PAIR_TYPE = [MODEL_DETAILS.rtype[pair_type] for pair_type in range(8)]
-_ACTIVE_BUDGET = None
-
-class WorkLimit(Exception):
-    "This exception is raised when a stage hits its buget limit"
 
 def require(condition: bool, message: str):
     if not condition:
@@ -72,73 +67,6 @@ def write_json_atomically(path, obj):
     temp_path = final_path.with_suffix(final_path.suffix + '.tmp')
     temp_path.write_text(json.dumps(obj, indent=1))
     temp_path.replace(final_path)
-
-#class declaration to keep accurate track of time
-class Budget:
-    def __init__(self, limit_seconds: float = 0.0, *, deadline: float = 0.0, max_work: int = 0, _root=None):
-        self.start_time = time.monotonic()
-        self.deadline = deadline if deadline > 0.0 else (self.start_time + limit_seconds if limit_seconds > 0.0 else 0.0)
-        self.max_work, self.work = max(0, int(max_work)), 0 
-        self._root = self if _root is None else _root
-
-    @property
-    def total_work(self) -> int:
-        return self._root.work
-
-    def charge(self, units: int):
-        self._root.work += int(units)
-
-    def elapsed(self) -> float:
-        return time.monotonic() - self.start_time
-
-    def remaining(self) -> float:
-        return max(0.0, self.deadline - time.monotonic()) if self.deadline > 0.0 else 0.0
-
-    def expired(self) -> bool:
-        return (self.max_work > 0 and self._root.work >= self.max_work) or (
-            self.deadline > 0.0 and time.monotonic() >= self.deadline)
-
-    def child(self, seconds: float) -> 'Budget':
-        child_deadline = (time.monotonic() + seconds) if seconds > 0.0 else self.deadline
-        if self.deadline > 0.0 and (child_deadline <= 0.0 or child_deadline > self.deadline):
-            child_deadline = self.deadline
-        return Budget(deadline=child_deadline, max_work=self.max_work, _root=self._root)
-
-    def fraction(self, share: float) -> 'Budget':
-        return self.child(self.remaining() * share)
-    
-
-
-def as_budget(deadline) -> Budget:
-    return deadline if isinstance(deadline, Budget) else Budget(deadline=float(deadline or 0.0))
-
-
-def charge_work(units: int):
-    if _ACTIVE_BUDGET is not None:
-        _ACTIVE_BUDGET.charge(units)
-
-
-@contextmanager
-def time_limit(deadline):
-    global _ACTIVE_BUDGET
-    previous_budget, budget = _ACTIVE_BUDGET, as_budget(deadline)
-    if budget.deadline > 0.0 or budget.max_work > 0:
-        if budget.expired():
-            raise WorkLimit()
-        _ACTIVE_BUDGET = budget
-    try:
-        yield
-    finally:
-        _ACTIVE_BUDGET = previous_budget
-
-
-def remaining_seconds() -> float:
-    budget = _ACTIVE_BUDGET
-    if budget is None:
-        return 0.0
-    if budget.expired():
-        raise WorkLimit()
-    return budget.remaining()
 
 
 # this is very important, as it start rnabound from a dummy design 
@@ -209,17 +137,20 @@ class Target:
     def row_to_sequence(self, row) -> str:
         return apply_edits(['A'] * self.length, [(positions, choices[max(0, int(row[index]))]) for index, (positions, choices) in enumerate(self.variables)])
 
+_ENSEMBLE_LOCK = threading.Lock()
+
 @lru_cache(8)
 def ensemble(sequence: str):
-    gc_count = sequence.count('G') + sequence.count('C')
-    energy_estimate = -0.9 * gc_count - 0.15 * (len(sequence) - gc_count)
-    fold = RNA.fold_compound(sequence, MODEL_DETAILS)
-    fold.exp_params_rescale(energy_estimate)
-    if not (math.isfinite(ensemble_energy := fold.pf()[1]) and abs(ensemble_energy - energy_estimate) <= 150.0):
+    with _ENSEMBLE_LOCK:
+        gc_count = sequence.count('G') + sequence.count('C')
+        energy_estimate = -0.9 * gc_count - 0.15 * (len(sequence) - gc_count)
         fold = RNA.fold_compound(sequence, MODEL_DETAILS)
-        fold.exp_params_rescale(fold.mfe()[1])
-        fold.pf()
-    return fold
+        fold.exp_params_rescale(energy_estimate)
+        if not (math.isfinite(ensemble_energy := fold.pf()[1]) and abs(ensemble_energy - energy_estimate) <= 150.0):
+            fold = RNA.fold_compound(sequence, MODEL_DETAILS)
+            fold.exp_params_rescale(fold.mfe()[1])
+            fold.pf()
+        return fold
 
 
 
